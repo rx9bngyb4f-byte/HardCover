@@ -1,0 +1,86 @@
+# Saves your "Currently Reading" shelf from Hardcover to reading.json.
+# Goes in .github/workflows/hardcover.yml of a public repo.
+# Needs one repository secret: HARDCOVER_TOKEN
+name: Hardcover
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hardcover
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the shelf
+        env:
+          HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
+        run: |
+          cat > "$RUNNER_TEMP/fetch.mjs" <<'JS'
+          import { writeFileSync } from "node:fs";
+
+          const token = (process.env.HARDCOVER_TOKEN || "").trim().replace(/^Bearer\s+/i, "");
+          if (!token) throw new Error("The HARDCOVER_TOKEN secret is missing.");
+
+          const query = `{
+            me {
+              user_books(where: { status_id: { _eq: 2 } }) {
+                book { title slug pages image { url } contributions { author { name } } }
+                user_book_reads(order_by: { id: desc }, limit: 1) { progress progress_pages started_at }
+              }
+            }
+          }`;
+
+          const res = await fetch("https://api.hardcover.app/v1/graphql", {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "user-agent": "reading-widget" },
+            body: JSON.stringify({ query }),
+            signal: AbortSignal.timeout(30000),
+          });
+          if (!res.ok) throw new Error(`Hardcover answered ${res.status}. A 401 or 403 means the token is wrong or expired.`);
+          const body = await res.json();
+          if (body.errors) throw new Error("Hardcover error: " + body.errors.map((e) => e.message).join("; "));
+          const me = [].concat(body.data?.me ?? [])[0];
+          if (!me || !Array.isArray(me.user_books)) throw new Error("Unexpected reply from Hardcover.");
+
+          const books = me.user_books.filter((x) => x.book).map(({ book, user_book_reads }) => {
+            const read = user_book_reads?.[0] ?? {};
+            const pages = book.pages || null;
+            const page = read.progress_pages ?? (pages && read.progress != null ? Math.round((pages * read.progress) / 100) : null);
+            const percent = read.progress ?? (pages && page != null ? (100 * page) / pages : null);
+            return {
+              title: book.title,
+              author: book.contributions?.[0]?.author?.name ?? "",
+              cover: book.image?.url ?? null,
+              url: book.slug ? `https://hardcover.app/books/${book.slug}` : null,
+              page,
+              pages,
+              percent: percent == null ? null : Math.min(100, Math.max(0, Math.round(percent))),
+              started: read.started_at ?? null,
+            };
+          });
+          books.sort((a, b) => String(b.started ?? "").localeCompare(String(a.started ?? "")) || a.title.localeCompare(b.title));
+
+          // The date changes once a day, which also keeps GitHub from pausing the schedule.
+          writeFileSync("reading.json", JSON.stringify({ checked: new Date().toISOString().slice(0, 10), books }, null, 2) + "\n");
+          console.log(`Saved ${books.length} book(s).`);
+          JS
+          node "$RUNNER_TEMP/fetch.mjs"
+
+      - name: Save if something changed
+        run: |
+          git add reading.json
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update reading.json"
+          git push
