@@ -1,14 +1,14 @@
 {
-  "checked": "2026-12-30",
+  "checked": "2026-12-31",
   "books": [
     {
       "title": "A Court of Splintered Harmony",
       "author": "Sarah J. Maas",
       "cover": "https://assets.hardcover.app/edition/30390459/ee9f70bd-d62e-4636-a0b6-ad98746d065a.jpg",
       "url": "https://hardcover.app/books/a-court-of-splintered-harmony",
-      "page": 73,
+      "page": 78,
       "pages": 352,
-      "percent": 21,
+      "percent": 22,
       "started": "2026-12-29"
     }
   ]
